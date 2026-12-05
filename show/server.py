@@ -15,9 +15,15 @@ from show.closing import CloseConflict, close_show
 from show.history import ReportArchive, ReportNotFound
 from show.opening import OpeningConflict, open_show
 from show.session import ShowSessions
-from wiring.change import OrdinaryChangeConflict, authorize_change, sign_fields
+from wiring.change import (
+    ChangeDeferred,
+    OrdinaryChangeConflict,
+    authorize_change,
+    sign_fields,
+)
 from wiring.connectors import InvalidConnection
 from wiring.ledger import WiringLedger
+from wiring.overlap import OverlapConflict, authorize_overlap
 from wiring.reconcile import ReconcileConflict, reconcile_change
 from wiring.topology import InvalidTopology
 
@@ -110,8 +116,10 @@ class ControlRequestHandler(JsonRequestHandler):
             with state.sessions.transaction() as db:
                 return self.write_record(db, state, url.path, body)
         except (InvalidConnection, InvalidTopology, OpeningConflict, OrdinaryChangeConflict,
-                ReconcileConflict, ProbeConflict, CloseConflict) as exc:
+                ReconcileConflict, ProbeConflict, CloseConflict, OverlapConflict) as exc:
             raise HttpProblem(409, str(exc)) from exc
+        except ChangeDeferred as exc:
+            return 202, {'status': 'pending', 'reason': str(exc)}
         except ReportNotFound as exc:
             raise HttpProblem(404, str(exc)) from exc
 
@@ -129,19 +137,25 @@ class ControlRequestHandler(JsonRequestHandler):
                     'status': session['status'], 'opening': session['opening'],
                     'confirmed_inputs': state.ledger.read_inputs(db, show_id) if published else None,
                     'pending': state.ledger.read_pending(db, show_id) if published else None,
+                    'overlap': state.ledger.read_active_overlap(db, show_id) if published else None,
                 }
         raise HttpProblem(404, 'unknown control endpoint')
 
     def write_record(self, db, state, path, body):
         if path == '/programs':
             return 201, submit_program(db, state.editions, body.get('program_id'), body.get('beats'))
-        if path not in ('/changes', '/reconcile', '/listen', '/close'):
+        if path not in ('/changes', '/overlaps', '/reconcile', '/listen', '/close'):
             raise HttpProblem(404, 'unknown control endpoint')
         show_id = required_text(body, 'show_id')
         if path == '/close':
             return 200, close_show(db, state.sessions, state.ledger, state.probes, state.reports,
                                    show_id, required_text(body, 'close_id'))
         session = state.sessions.get(db, show_id)
+        if path == '/overlaps':
+            return 200, authorize_overlap(
+                db, state.ledger, session, required_text(body, 'overlap_id'),
+                required_text(body, 'desk'), required_text(body, 'input'), state.desks.key_for,
+            )
         if path == '/changes':
             return 200, authorize_change(
                 db, state.ledger, session, required_text(body, 'change_id'),

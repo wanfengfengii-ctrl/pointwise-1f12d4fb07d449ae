@@ -1,21 +1,6 @@
-from typing import TypedDict
-
 from monitor.routes import RouteUnavailable, trace_live_route
 from monitor.samples import read_samples
 from wiring.topology import SOURCE
-
-
-class ProbeResult(TypedDict):
-    status: str
-    show_id: str
-    probe_id: str
-    desk: str
-    start: int
-    stop: int
-    edition_id: str
-    samples: list[int]
-    path: list[str]
-    hops: list[dict]
 
 
 class ProbeConflict(ValueError):
@@ -39,13 +24,21 @@ def listen(db, archive, editions, session, probe_id, desk, start, stop, read_lin
     if desk not in desks:
         raise ProbeConflict('desk is not registered for this show')
     try:
-        route = trace_live_route(show_id, desk, desks, SOURCE, read_line)
+        routes = trace_live_route(show_id, desk, desks, SOURCE, read_line)
     except RouteUnavailable as exc:
         return {'status': 'pending', 'probe_id': probe_id, 'reason': str(exc)}
-    result = ProbeResult(
-        status='recorded', show_id=show_id, probe_id=probe_id, desk=desk,
-        start=window.start, stop=window.stop, edition_id=window.edition_id,
-        samples=window.samples, path=route.path, hops=route.hops,
-    )
+
+    result = {
+        'status': 'recorded', 'show_id': show_id, 'probe_id': probe_id, 'desk': desk,
+        'start': window.start, 'stop': window.stop, 'edition_id': window.edition_id,
+        'samples': window.samples,
+    }
+    if len(routes) == 1:
+        result['path'] = routes[0].path
+        result['hops'] = routes[0].hops
+    else:
+        result['routes'] = [
+            {'path': route.path, 'hops': route.hops} for route in routes
+        ]
     archive.save(db, result)
     return result

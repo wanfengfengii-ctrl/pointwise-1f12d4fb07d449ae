@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 from desk.change import ApplyConflict, apply_ordinary_change
 from desk.install import InstallConflict, install_show
 from desk.line import LineUnavailable, read_actual_line
+from desk.overlap import OverlapApplyConflict, apply_overlap_step
 from desk.receipts import find_receipt
 from desk.store import DeskStore
 
@@ -84,6 +85,15 @@ class DeskRequestHandler(JsonRequestHandler):
                 show_id = required_text(body, 'show_id')
                 desk = required_text(body, 'desk')
                 return 200, apply_ordinary_change(store, show_id, desk, body.get('permit'), key)
+            if method == 'POST' and url.path == '/desk/overlap':
+                show_id = required_text(body, 'show_id')
+                desk = required_text(body, 'desk')
+                step = body.get('step')
+                if not isinstance(step, str) or not step.strip():
+                    raise HttpProblem(422, 'step must be a nonempty string')
+                return 200, apply_overlap_step(
+                    store, show_id, desk, body.get('permit'), step, key,
+                )
             if method == 'GET' and url.path in ('/desk/line', '/desk/receipts'):
                 query = {field: values[0] for field, values in parse_qs(url.query).items()}
                 show_id = required_text(query, 'show_id')
@@ -93,7 +103,7 @@ class DeskRequestHandler(JsonRequestHandler):
                 if receipt is None:
                     raise HttpProblem(404, 'unknown receipt')
                 return 200, receipt
-        except (ApplyConflict, InstallConflict) as exc:
+        except (ApplyConflict, InstallConflict, OverlapApplyConflict) as exc:
             raise HttpProblem(409, str(exc)) from exc
         except LineUnavailable as exc:
             raise HttpProblem(404, str(exc)) from exc

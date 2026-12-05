@@ -22,6 +22,20 @@ class WiringLedger:
                 result TEXT NOT NULL,
                 UNIQUE (show_id, change_id)
             );
+            CREATE TABLE IF NOT EXISTS overlap_permits (
+                show_id TEXT PRIMARY KEY,
+                overlap_id TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                permit TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS overlap_steps (
+                position INTEGER PRIMARY KEY,
+                show_id TEXT NOT NULL,
+                overlap_id TEXT NOT NULL,
+                step TEXT NOT NULL,
+                receipt TEXT NOT NULL,
+                UNIQUE (show_id, overlap_id, step)
+            );
         ''')
 
     def publish_initial(self, db, show_id, registry, inputs):
@@ -79,3 +93,61 @@ class WiringLedger:
             (show_id,),
         )
         return [json.loads(result)['receipt'] for (result,) in rows]
+
+    def save_overlap_permit(self, db, permit):
+        db.execute('INSERT INTO overlap_permits VALUES (?, ?, ?, ?)',
+                   (permit['show_id'], permit['overlap_id'], 'active', json.dumps(permit)))
+
+    def read_active_overlap(self, db, show_id):
+        row = db.execute(
+            "SELECT permit FROM overlap_permits WHERE show_id = ? AND stage = 'active'",
+            (show_id,),
+        ).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def read_overlap_history(self, db, show_id, overlap_id):
+        row = db.execute(
+            'SELECT permit FROM overlap_permits WHERE show_id = ? AND overlap_id = ?',
+            (show_id, overlap_id),
+        ).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def has_any_overlap(self, db, show_id):
+        row = db.execute(
+            'SELECT 1 FROM overlap_permits WHERE show_id = ? LIMIT 1', (show_id,),
+        ).fetchone()
+        return row is not None
+
+    def mark_overlap_settled(self, db, show_id):
+        db.execute(
+            "UPDATE overlap_permits SET stage = 'settled' WHERE show_id = ?", (show_id,),
+        )
+
+    def read_overlap_step(self, db, show_id, overlap_id, step):
+        row = db.execute(
+            'SELECT receipt FROM overlap_steps WHERE show_id = ? AND overlap_id = ? AND step = ?',
+            (show_id, overlap_id, step),
+        ).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def save_overlap_step(self, db, receipt):
+        db.execute(
+            'INSERT OR IGNORE INTO overlap_steps (show_id, overlap_id, step, receipt) '
+            'VALUES (?, ?, ?, ?)',
+            (receipt['show_id'], receipt['overlap_id'], receipt['step'], json.dumps(receipt)),
+        )
+
+    def list_overlap_receipts(self, db, show_id):
+        rows = db.execute(
+            'SELECT receipt FROM overlap_steps WHERE show_id = ? ORDER BY position', (show_id,),
+        )
+        receipts = [json.loads(receipt) for (receipt,) in rows]
+        receipts.sort(key=lambda receipt: receipt['sequence'])
+        return receipts
+
+    def settle_overlap_input(self, db, show_id, desk, new_input):
+        inputs = self.read_inputs(db, show_id)
+        inputs[desk] = new_input
+        db.execute('UPDATE wiring SET confirmed_inputs = ? WHERE show_id = ?',
+                   (json.dumps(inputs), show_id))
+        return inputs

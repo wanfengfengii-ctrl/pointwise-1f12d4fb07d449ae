@@ -23,6 +23,8 @@ def apply_ordinary_change(store, show_id, desk, permit, key):
         current = store.read_line(db, show_id)
         if current is None or current[0] != permit['prior_input']:
             raise ApplyConflict('desk does not have the prior input named by the permit')
+        if current[2] is not None:
+            raise ApplyConflict('desk is holding an overlap dual line and cannot take an ordinary change')
         sequence = store.append_landing(db, permit)
         receipt = make_receipt(permit, sequence, key)
         store.insert_receipt(db, permit, receipt)
