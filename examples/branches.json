@@ -1,0 +1,6 @@
+{
+  "program_id": "P",
+  "beats": [4, 9, 6],
+  "connections": {"A": ["S", "C"], "B": ["S", "C"], "C": ["S"]},
+  "inputs": {"A": "S", "B": "S", "C": "S"}
+}
